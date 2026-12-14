@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Secrets
+.env
+.env.*
+
+# Node
+node_modules/
+dist/
+
+# Mac
+.DS_Store
