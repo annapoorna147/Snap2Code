@@ -126,3 +126,24 @@ footer > span { color:#d47dff; }
   .topbar { padding:0 17px; }
   .welcome h1 { font-size:30px; }
 }
+
+
+/* Snap2Code AI - generation feedback */
+.generate-spinner {
+  animation: snap2code-spin 1s linear infinite;
+  flex-shrink: 0;
+}
+
+.generation-status {
+  transition: opacity 0.2s ease;
+}
+
+.generate-button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+@keyframes snap2code-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

@@ -4,11 +4,121 @@ import axios from "axios";
 import {
   Code2, ImagePlus, WandSparkles, Monitor,
   Download, FileCode2, LayoutDashboard, Settings,
-  ChevronDown, Upload, Sparkles, Eye, RefreshCw
+  ChevronDown, Upload, Sparkles, Eye, RefreshCw,
+  Copy, Check, Tablet, Smartphone, LoaderCircle, History, Trash2, FolderOpen
 } from "lucide-react";
 import "./index.css";
 
 const API_URL = "http://127.0.0.1:8001";
+
+
+function createPreviewDocument(reactCode, cssCode) {
+  const safeReact = JSON.stringify(reactCode).replace(/</g, "\\u003c");
+  const safeCss = JSON.stringify(cssCode).replace(/</g, "\\u003c");
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; }
+    #preview-error {
+      display: none;
+      padding: 16px;
+      color: #b91c1c;
+      background: #fee2e2;
+      white-space: pre-wrap;
+      font-family: monospace;
+    }
+  </style>
+  <style id="generated-css"></style>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"><\/script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"><\/script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"><\/script>
+</head>
+<body>
+  <div id="preview-error"></div>
+  <div id="root"></div>
+  <script>
+    const reactSource = ${safeReact};
+    const cssSource = ${safeCss};
+
+    document.getElementById("generated-css").textContent = cssSource;
+
+    function showError(error) {
+      const box = document.getElementById("preview-error");
+      box.style.display = "block";
+      box.textContent = "Preview could not be rendered:\\n" +
+        (error && error.message ? error.message : String(error));
+    }
+
+    window.addEventListener("load", function () {
+      try {
+        let source = reactSource
+          .replace(/^\\s*import\\s+.*?;?\\s*$/gm, "")
+          .replace(/export\\s+default\\s+/g, "");
+
+        const transformed = Babel.transform(source, {
+          presets: ["react"]
+        }).code;
+
+        const getComponent = new Function(
+          "React",
+          "ReactDOM",
+          transformed +
+          "; return typeof App !== 'undefined' ? App : " +
+          "(typeof GeneratedApp !== 'undefined' ? GeneratedApp : null);"
+        );
+
+        const Component = getComponent(React, ReactDOM);
+
+        if (!Component) {
+          throw new Error("Could not find an App component in generated React code.");
+        }
+
+        ReactDOM.createRoot(document.getElementById("root")).render(
+          React.createElement(Component)
+        );
+      } catch (error) {
+        showError(error);
+      }
+    });
+  <\/script>
+</body>
+</html>`;
+}
+
+
+function createHistoryThumbnail(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const image = new Image();
+
+      image.onload = () => {
+        const maxWidth = 480;
+        const scale = Math.min(1, maxWidth / image.width);
+        const canvas = document.createElement("canvas");
+
+        canvas.width = Math.round(image.width * scale);
+        canvas.height = Math.round(image.height * scale);
+
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+        resolve(canvas.toDataURL("image/jpeg", 0.65));
+      };
+
+      image.onerror = reject;
+      image.src = reader.result;
+    };
+
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 function App() {
   const [activeTab, setActiveTab] = useState("React");
@@ -17,6 +127,16 @@ function App() {
   const [generatedCode, setGeneratedCode] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [previewKey, setPreviewKey] = useState(0);
+  const [deviceMode, setDeviceMode] = useState("desktop");
+  const [projectHistory, setProjectHistory] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("snap2code-history") || "[]");
+    } catch {
+      return [];
+    }
+  });
 
   useEffect(() => {
     return () => {
@@ -65,8 +185,47 @@ function App() {
         throw new Error("Invalid response from backend.");
       }
 
-      setGeneratedCode(response.data.data);
+      const result = response.data.data;
+      setGeneratedCode(result);
       setActiveTab("React");
+
+      try {
+        const thumbnail = await createHistoryThumbnail(selectedFile);
+
+        const entry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: selectedFile.name.replace(/\.[^.]+$/, "") || "Untitled project",
+          createdAt: new Date().toISOString(),
+          screenshot: thumbnail,
+          generatedCode: result
+        };
+
+        const updatedHistory = [entry, ...projectHistory].slice(0, 5);
+
+        // Retry with fewer entries if browser storage is nearly full.
+        let saved = false;
+
+        for (let count = updatedHistory.length; count >= 1; count--) {
+          try {
+            const limitedHistory = updatedHistory.slice(0, count);
+            localStorage.setItem(
+              "snap2code-history",
+              JSON.stringify(limitedHistory)
+            );
+            setProjectHistory(limitedHistory);
+            saved = true;
+            break;
+          } catch (storageError) {
+            // Try again with fewer saved projects.
+          }
+        }
+
+        if (!saved) {
+          setError("Code generated, but browser storage is full. Download your code to keep it safe.");
+        }
+      } catch (historyError) {
+        setError("Code generated, but its history thumbnail could not be saved.");
+      }
     } catch (err) {
       setError(
         err.response?.data?.detail ||
@@ -102,6 +261,40 @@ function App() {
     URL.revokeObjectURL(url);
   };
 
+  const openHistoryProject = (project) => {
+    setGeneratedCode(project.generatedCode);
+    setImage(project.screenshot || null);
+    setSelectedFile(null);
+    setActiveTab("React");
+    setError("");
+    setPreviewKey(value => value + 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const deleteHistoryProject = (id) => {
+    const updated = projectHistory.filter(project => project.id !== id);
+
+    try {
+      localStorage.setItem("snap2code-history", JSON.stringify(updated));
+      setProjectHistory(updated);
+    } catch {
+      setError("Could not update project history.");
+    }
+  };
+
+  const handleCopy = async () => {
+    const code = getCode();
+    if (!code) return;
+
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setError("Unable to copy code. Please try again.");
+    }
+  };
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -116,7 +309,17 @@ function App() {
           <div className="nav-item active">
             <LayoutDashboard size={19} /> Dashboard
           </div>
-          <div className="nav-item">
+          <div
+            className="nav-item"
+            role="button"
+            tabIndex={0}
+            onClick={() => document.getElementById("project-history")?.scrollIntoView({ behavior: "smooth" })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                document.getElementById("project-history")?.scrollIntoView({ behavior: "smooth" });
+              }
+            }}
+          >
             <FileCode2 size={19} /> My Projects
           </div>
           <div className="nav-item">
@@ -241,15 +444,21 @@ function App() {
                 onClick={handleGenerate}
                 disabled={!selectedFile || loading}
               >
-                <WandSparkles size={18} />
+                {loading ? (
+                  <LoaderCircle size={19} className="generate-spinner" />
+                ) : (
+                  <WandSparkles size={18} />
+                )}
                 {loading ? "Gemini is generating..." : "Generate Code"}
-                <span>→</span>
+                <span>{loading ? "..." : "→"}</span>
               </button>
 
-              <p className="coming-soon">
+              <p className="coming-soon generation-status" aria-live="polite">
                 {loading
-                  ? "Analyzing your screenshot. Please wait..."
-                  : "Powered by Google Gemini AI"}
+                  ? "Analyzing your screenshot and generating React + CSS. Please wait..."
+                  : error
+                    ? "Generation could not be completed. Check the error above and try again."
+                    : "Powered by Google Gemini AI"}
               </p>
             </div>
 
@@ -262,7 +471,7 @@ function App() {
                     <p>Your generated website will appear here</p>
                   </div>
                 </div>
-                <button className="icon-button" onClick={() => setGeneratedCode(null)}>
+                <button className="icon-button" onClick={() => setPreviewKey(value => value + 1)}>
                   <RefreshCw size={16} />
                 </button>
               </div>
@@ -271,21 +480,68 @@ function App() {
                 <div className="browser-bar">
                   <div className="browser-dots"><i /><i /><i /></div>
                   <span>localhost:preview</span>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    {[
+                      { id: "desktop", label: "Desktop", Icon: Monitor },
+                      { id: "tablet", label: "Tablet", Icon: Tablet },
+                      { id: "mobile", label: "Mobile", Icon: Smartphone }
+                    ].map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        title={label}
+                        aria-label={label + " preview"}
+                        aria-pressed={deviceMode === id}
+                        onClick={() => setDeviceMode(id)}
+                        style={{
+                          border: 0,
+                          borderRadius: "6px",
+                          padding: "6px",
+                          cursor: "pointer",
+                          color: deviceMode === id ? "#ffffff" : "#9ca3af",
+                          background: deviceMode === id ? "#7047eb" : "transparent"
+                        }}
+                      >
+                        <Icon size={16} />
+                      </button>
+                    ))}
+                  </div>
                   <Eye size={15} />
                 </div>
-                <div className="empty-preview">
-                  <div className="preview-illustration">
-                    <Monitor size={36} />
+                {generatedCode ? (
+                  <iframe
+                    key={previewKey}
+                    title="Generated website preview"
+                    sandbox="allow-scripts"
+                    srcDoc={createPreviewDocument(
+                      generatedCode.react_code || "",
+                      generatedCode.css_code || ""
+                    )}
+                    style={{
+                      width: deviceMode === "desktop" ? "100%" :
+                        deviceMode === "tablet" ? "768px" : "375px",
+                      maxWidth: "100%",
+                      height: "520px",
+                      border: deviceMode === "desktop" ? "0" : "1px solid #444",
+                      borderRadius: deviceMode === "desktop" ? "0" : "12px",
+                      background: "#ffffff",
+                      display: "block",
+                      margin: "0 auto",
+                      boxSizing: "border-box"
+                    }}
+                  />
+                ) : (
+                  <div className="empty-preview">
+                    <div className="preview-illustration">
+                      <Monitor size={36} />
+                    </div>
+                    <h3>Your preview awaits</h3>
+                    <p>
+                      Upload a screenshot and generate your first website
+                      to see the live preview.
+                    </p>
                   </div>
-                  <h3>
-                    {generatedCode ? "Code generated successfully!" : "Your preview awaits"}
-                  </h3>
-                  <p>
-                    {generatedCode
-                      ? "Your React and CSS code is ready below. Live rendering is our next step."
-                      : "Upload a screenshot and generate your first website to see your code."}
-                  </p>
-                </div>
+                )}
               </div>
 
               <div className="code-section">
@@ -301,14 +557,26 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    className="icon-button"
-                    onClick={downloadCode}
-                    disabled={!getCode()}
-                    title="Download code"
-                  >
-                    <Download size={16} />
-                  </button>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      className="icon-button"
+                      onClick={handleCopy}
+                      disabled={!getCode()}
+                      title="Copy code"
+                    >
+                      {copied ? <Check size={16} /> : <Copy size={16} />}
+                      {copied ? "Copied!" : "Copy"}
+                    </button>
+
+                    <button
+                      className="icon-button"
+                      onClick={downloadCode}
+                      disabled={!getCode()}
+                      title="Download code"
+                    >
+                      <Download size={16} />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="code-placeholder">
@@ -342,6 +610,100 @@ function App() {
               )}
             </div>
           </div>
+
+          <section
+            id="project-history"
+            className="panel"
+            style={{ marginTop: "28px", padding: "22px" }}
+          >
+            <div className="panel-title" style={{ marginBottom: "18px" }}>
+              <div className="title-icon"><History size={19} /></div>
+              <div>
+                <h3>Generation History</h3>
+                <p>Your five most recent generated projects</p>
+              </div>
+              <strong style={{ marginLeft: "auto" }}>
+                {projectHistory.length}/5
+              </strong>
+            </div>
+
+            {projectHistory.length === 0 ? (
+              <div className="empty-preview" style={{ minHeight: "140px" }}>
+                <FolderOpen size={32} />
+                <h3>No saved projects yet</h3>
+                <p>Generated websites will automatically appear here.</p>
+              </div>
+            ) : (
+              <div style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                gap: "14px"
+              }}>
+                {projectHistory.map(project => (
+                  <div
+                    key={project.id}
+                    style={{
+                      border: "1px solid rgba(150,150,150,0.2)",
+                      borderRadius: "12px",
+                      overflow: "hidden",
+                      minWidth: 0
+                    }}
+                  >
+                    {project.screenshot && (
+                      <img
+                        src={project.screenshot}
+                        alt={project.name}
+                        style={{
+                          width: "100%",
+                          height: "115px",
+                          objectFit: "cover",
+                          display: "block"
+                        }}
+                      />
+                    )}
+
+                    <div style={{ padding: "12px" }}>
+                      <strong style={{
+                        display: "block",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap"
+                      }}>
+                        {project.name}
+                      </strong>
+
+                      <p style={{
+                        fontSize: "11px",
+                        color: "#999",
+                        margin: "6px 0 12px"
+                      }}>
+                        {new Date(project.createdAt).toLocaleString()}
+                      </p>
+
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                          className="generate-button"
+                          style={{ flex: 1, padding: "8px", fontSize: "12px" }}
+                          onClick={() => openHistoryProject(project)}
+                        >
+                          Open project
+                        </button>
+
+                        <button
+                          className="icon-button"
+                          title="Delete project"
+                          aria-label={"Delete " + project.name}
+                          onClick={() => deleteHistoryProject(project.id)}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           <footer>
             Built with <span>♥</span> using Snap2Code AI

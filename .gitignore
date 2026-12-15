@@ -13,3 +13,12 @@ dist/
 
 # Mac
 .DS_Store
+
+# Local code backups
+*.backup
+*.live-preview-backup
+
+# Temporary source backups
+*.device-backup
+*.history-backup
+*.loading-backup
