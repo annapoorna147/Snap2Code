@@ -126,6 +126,8 @@ function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [generatedCode, setGeneratedCode] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [refineLoading, setRefineLoading] = useState(false);
+  const [refinementInstruction, setRefinementInstruction] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [previewKey, setPreviewKey] = useState(0);
@@ -234,6 +236,48 @@ function App() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRefine = async () => {
+    if (!generatedCode || !refinementInstruction.trim() || refineLoading) {
+      return;
+    }
+
+    setRefineLoading(true);
+    setError("");
+
+    try {
+      const response = await axios.post(
+        `${API_URL}/api/refine`,
+        {
+          react_code: generatedCode.react_code,
+          css_code: generatedCode.css_code,
+          instruction: refinementInstruction.trim()
+        },
+        { timeout: 180000 }
+      );
+
+      if (!response.data.success || !response.data.data) {
+        throw new Error("Invalid response from refinement backend.");
+      }
+
+      setGeneratedCode(previous => ({
+        ...previous,
+        ...response.data.data
+      }));
+
+      setRefinementInstruction("");
+      setActiveTab("React");
+      setPreviewKey(value => value + 1);
+    } catch (err) {
+      setError(
+        err.response?.data?.detail ||
+        err.message ||
+        "Code refinement failed. Check your backend."
+      );
+    } finally {
+      setRefineLoading(false);
     }
   };
 
@@ -600,6 +644,93 @@ function App() {
                     </span>
                   )}
                 </div>
+              </div>
+
+              <div
+                className="panel"
+                style={{
+                  marginTop: "18px",
+                  padding: "20px",
+                  border: "1px solid rgba(150,150,150,0.2)"
+                }}
+              >
+                <div className="panel-title" style={{ marginBottom: "14px" }}>
+                  <div className="title-icon">
+                    <WandSparkles size={19} />
+                  </div>
+                  <div>
+                    <h3>AI Code Refinement</h3>
+                    <p>Describe changes you want to make to your website.</p>
+                  </div>
+                </div>
+
+                <textarea
+                  value={refinementInstruction}
+                  onChange={(event) => setRefinementInstruction(event.target.value)}
+                  placeholder="Example: Make the background dark, add rounded cards, and improve the mobile layout..."
+                  disabled={!generatedCode || refineLoading}
+                  maxLength={2000}
+                  rows={4}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "14px",
+                    borderRadius: "10px",
+                    border: "1px solid rgba(150,150,150,0.3)",
+                    background: "rgba(120,120,120,0.06)",
+                    color: "inherit",
+                    font: "inherit",
+                    resize: "vertical",
+                    marginBottom: "12px"
+                  }}
+                />
+
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "12px",
+                  flexWrap: "wrap"
+                }}>
+                  <span style={{ fontSize: "12px", color: "#999" }}>
+                    {refinementInstruction.length}/2000 characters
+                  </span>
+
+                  <button
+                    className="generate-button"
+                    onClick={handleRefine}
+                    disabled={
+                      !generatedCode ||
+                      !refinementInstruction.trim() ||
+                      refineLoading
+                    }
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "8px",
+                      minWidth: "150px"
+                    }}
+                  >
+                    {refineLoading ? (
+                      <>
+                        <LoaderCircle size={16} />
+                        Refining...
+                      </>
+                    ) : (
+                      <>
+                        <WandSparkles size={16} />
+                        Refine with AI
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {!generatedCode && (
+                  <p className="upload-tip" style={{ marginTop: "12px" }}>
+                    Generate code from a screenshot first to enable refinement.
+                  </p>
+                )}
               </div>
 
               {generatedCode?.description && (
