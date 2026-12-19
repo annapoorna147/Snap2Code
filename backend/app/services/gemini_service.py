@@ -64,3 +64,54 @@ def generate_code_from_screenshot(image_bytes: bytes, mime_type: str):
         raise RuntimeError("Gemini returned an empty response.")
 
     return response.text
+
+
+def refine_generated_code(react_code: str, css_code: str, instruction: str):
+    """
+    Refine existing React and CSS code based on a user's instruction.
+    """
+
+    prompt = f"""
+    You are an expert frontend developer refining an existing website.
+
+    The user wants this change:
+    {instruction}
+
+    EXISTING REACT CODE:
+    {react_code}
+
+    EXISTING CSS CODE:
+    {css_code}
+
+    Requirements:
+    1. Apply the user's requested changes accurately.
+    2. Preserve existing functionality unless the instruction requires changing it.
+    3. Return complete React JSX code, not only modified snippets.
+    4. Return complete CSS code, not only modified snippets.
+    5. Keep React and CSS consistent with each other.
+    6. Maintain responsive design for desktop, tablet, and mobile.
+    7. Do not add explanations or Markdown code fences.
+    8. Do not remove unrelated components or features.
+
+    Return ONLY a valid JSON object in this format:
+
+    {{
+      "react_code": "Complete refined React JSX code",
+      "css_code": "Complete refined CSS code",
+      "description": "Short description of the changes"
+    }}
+    """
+
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2
+        )
+    )
+
+    if not response.text:
+        raise RuntimeError("Gemini returned an empty refinement response.")
+
+    return response.text
