@@ -1,6 +1,7 @@
 
 import { useState, useEffect } from "react";
 import axios from "axios";
+import JSZip from "jszip";
 import {
   Code2, ImagePlus, WandSparkles, Monitor,
   Download, FileCode2, LayoutDashboard, Settings,
@@ -122,6 +123,8 @@ function createHistoryThumbnail(file) {
 
 function App() {
   const [activeTab, setActiveTab] = useState("React");
+  const [exportFramework, setExportFramework] = useState("react");
+  const [zipLoading, setZipLoading] = useState(false);
   const [image, setImage] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [generatedCode, setGeneratedCode] = useState(null);
@@ -289,13 +292,84 @@ function App() {
     return generatedCode.html_code || "HTML output is not available yet.";
   };
 
+  const getExportFiles = () => {
+    if (!generatedCode) return {};
+
+    const reactCode = generatedCode.react_code || "";
+    const cssCode = generatedCode.css_code || "";
+    const htmlCode = generatedCode.html_code || "";
+
+    if (exportFramework === "react") {
+      return {
+        "src/App.jsx": reactCode,
+        "src/App.css": cssCode,
+        "package.json": JSON.stringify({
+          name: "snap2code-export",
+          version: "1.0.0",
+          scripts: { dev: "vite", build: "vite build" },
+          dependencies: {
+            "@vitejs/plugin-react": "latest",
+            vite: "latest",
+            react: "latest",
+            "react-dom": "latest"
+          },
+          devDependencies: {}
+        }, null, 2),
+        "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
+        "src/main.jsx": 'import React from "react";\nimport { createRoot } from "react-dom/client";\nimport App from "./App.jsx";\ncreateRoot(document.getElementById("root")).render(<App />);'
+      };
+    }
+
+    if (exportFramework === "html") {
+      return {
+        "index.html": htmlCode || `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>${cssCode}</style>
+</head>
+<body>
+<div id="root"></div>
+</body>
+</html>`
+      };
+    }
+
+    if (exportFramework === "tailwind") {
+      const tailwindHtml = htmlCode || `<div class="min-h-screen">
+  <!-- Convert your design styles to Tailwind utility classes here -->
+</div>`;
+
+      return {
+        "index.html": `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+${tailwindHtml}
+</body>
+</html>`,
+        "README.md": "Tailwind CSS export. Review generated markup and adapt styles to Tailwind utility classes."
+      };
+    }
+
+    return {};
+  };
+
   const downloadCode = () => {
-    const code = getCode();
+    const files = getExportFiles();
+    const code = files["src/App.jsx"] ||
+      files["index.html"] ||
+      files["src/App.css"] ||
+      "";
+
     if (!code) return;
 
-    const extension = activeTab === "React" ? "jsx" :
-      activeTab === "CSS" ? "css" : "html";
-
+    const extension = exportFramework === "react" ? "jsx" : "html";
     const blob = new Blob([code], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -303,6 +377,34 @@ function App() {
     link.download = `snap2code.${extension}`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadProjectZip = async () => {
+    if (!generatedCode || zipLoading) return;
+
+    setZipLoading(true);
+    setError("");
+
+    try {
+      const zip = new JSZip();
+      const files = getExportFiles();
+
+      Object.entries(files).forEach(([filePath, content]) => {
+        zip.file(filePath, content);
+      });
+
+      const blob = await zip.generateAsync({ type: "blob" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `snap2code-${exportFramework}-project.zip`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || "Could not create project ZIP.");
+    } finally {
+      setZipLoading(false);
+    }
   };
 
   const openHistoryProject = (project) => {
@@ -601,7 +703,31 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <div style={{ display: "flex", gap: "8px" }}>
+                  <div style={{
+                    display: "flex",
+                    gap: "8px",
+                    alignItems: "center",
+                    flexWrap: "wrap"
+                  }}>
+                    <select
+                      value={exportFramework}
+                      onChange={(event) => setExportFramework(event.target.value)}
+                      disabled={!generatedCode}
+                      aria-label="Select export framework"
+                      style={{
+                        padding: "8px",
+                        borderRadius: "8px",
+                        border: "1px solid rgba(150,150,150,0.3)",
+                        background: "rgba(120,120,120,0.08)",
+                        color: "inherit",
+                        fontSize: "12px"
+                      }}
+                    >
+                      <option value="react">React Project</option>
+                      <option value="html">HTML / CSS / JS</option>
+                      <option value="tailwind">Tailwind HTML</option>
+                    </select>
+
                     <button
                       className="icon-button"
                       onClick={handleCopy}
@@ -615,10 +741,24 @@ function App() {
                     <button
                       className="icon-button"
                       onClick={downloadCode}
-                      disabled={!getCode()}
-                      title="Download code"
+                      disabled={!generatedCode}
+                      title="Download selected framework code"
                     >
                       <Download size={16} />
+                    </button>
+
+                    <button
+                      className="icon-button"
+                      onClick={downloadProjectZip}
+                      disabled={!generatedCode || zipLoading}
+                      title="Download complete project ZIP"
+                    >
+                      {zipLoading ? (
+                        <LoaderCircle size={16} className="generate-spinner" />
+                      ) : (
+                        <FolderOpen size={16} />
+                      )}
+                      {zipLoading ? "Creating ZIP..." : "Export ZIP"}
                     </button>
                   </div>
                 </div>
